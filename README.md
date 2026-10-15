@@ -16,6 +16,9 @@ go run ./cmd/pcook -spec 5 old-recipe.cook
 [`cookupgrade`](./cmd/cookupgrade/) rewrites such a recipe for the latest
 version instead, if you would rather store the newer spelling.
 
+[`cooktui`](./cmd/cooktui/) is a terminal reader for a file or a directory of
+recipes.
+
 ## Development
 
 Issues and pull requests welcome. 
