@@ -1,8 +1,10 @@
-package cooklang
+package cooklang_test
 
 import (
 	"reflect"
 	"testing"
+
+	"github.com/justintout/cooklang-go"
 )
 
 // TestComments checks that no text of a comment reaches a step. A block
@@ -42,12 +44,15 @@ func TestComments(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := MustParse(tt.source)
+			r, err := cooklang.Parse(tt.source)
+			if err != nil {
+				t.Fatalf("Parse failed: %v", err)
+			}
 			var got []string
 			for _, s := range r.Steps {
-				text := ""
-				for _, t := range s.Text {
-					text += t.Value
+				var text string
+				for _, txt := range s.Text() {
+					text += txt.Value
 				}
 				got = append(got, text)
 			}

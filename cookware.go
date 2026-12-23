@@ -5,56 +5,41 @@ import (
 	"strings"
 )
 
-// Cookware represents a tool used for a recipe
+// Cookware represents a tool used in a recipe.
 type Cookware struct {
-	Name string `json:"name"`
-	Quantity
-	Optional bool `json:"optional,omitempty"`
+	Name     string
+	Quantity Quantity
+	Optional bool
 
 	raw string
 }
 
-// NewCookware creates a cookware from a cookware definition. Default quantity is 1.
-func NewCookware(source string) *Cookware {
+// NewCookware parses a Cooklang cookware definition. Default quantity is 1.
+func NewCookware(source string) Cookware {
 	c := Cookware{raw: source}
-	rest := strings.TrimSpace(strings.TrimPrefix(source, leftCookware))
-	if strings.HasPrefix(rest, optionalMarker) {
+	s := strings.TrimSpace(strings.TrimPrefix(source, leftCookware))
+	if rest, ok := strings.CutPrefix(s, optionalMarker); ok {
 		c.Optional = true
-		rest = strings.TrimPrefix(rest, optionalMarker)
+		s = rest
 	}
-	qs := strings.IndexRune(rest, '{')
+	qs := strings.IndexRune(s, '{')
 	if qs == -1 {
-		c.Name = strings.TrimSpace(rest)
-		c.Quantity = Quantity{N: 1, S: "1"}
-		return &c
+		c.Name = strings.TrimSpace(s)
+		c.Quantity = Quantity{Value: 1, HasValue: true, Raw: "1"}
+		return c
 	}
-	c.Name = strings.TrimSpace(rest[:qs])
-	c.Quantity = parseQuantity(rest[qs:], "1", 1)
-	return &c
+	c.Name = strings.TrimSpace(s[:qs])
+	c.Quantity = parseQuantity(s[qs:], "1", 1, true)
+	return c
 }
 
-// String returns the cookware's raw string
+func (Cookware) stepItem() {}
+
 func (c Cookware) String() string {
 	return c.raw
 }
 
-// MarshalJSON implements json.Marshaler
-func (c Cookware) MarshalJSON() ([]byte, error) {
-	cc := struct {
-		Type     string `json:"type"`
-		Name     string `json:"name"`
-		Quantity string `json:"quantity"`
-		Optional bool   `json:"optional,omitempty"`
-	}{
-		Type:     "cookware",
-		Name:     c.Name,
-		Quantity: c.S,
-		Optional: c.Optional,
-	}
-	return json.Marshal(cc)
-}
-
-// DirectionItem creates a new DirectionItem from the Cookware
+// DirectionItem converts the cookware to a DirectionItem.
 func (c Cookware) DirectionItem() DirectionItem {
 	return DirectionItem{
 		Type:     "cookware",
@@ -62,4 +47,19 @@ func (c Cookware) DirectionItem() DirectionItem {
 		Quantity: c.Quantity.Canonical(),
 		Optional: c.Optional,
 	}
+}
+
+// MarshalJSON implements json.Marshaler for Cookware.
+func (c Cookware) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Type     string `json:"type"`
+		Name     string `json:"name"`
+		Quantity string `json:"quantity"`
+		Optional bool   `json:"optional,omitempty"`
+	}{
+		Type:     "cookware",
+		Name:     c.Name,
+		Quantity: c.Quantity.Raw,
+		Optional: c.Optional,
+	})
 }

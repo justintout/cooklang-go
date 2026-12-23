@@ -1,25 +1,27 @@
 package cooklang
 
-const eof = '\u0000'
+const (
+	eof rune = -1
 
-const leftLineComment = "--"
-const leftBlockComment = "[-"
-const rightBlockComment = "-]"
+	leftLineComment   = "--"
+	leftBlockComment  = "[-"
+	rightBlockComment = "-]"
 
-const metadataFence = "---"
-const leftMetadata = ">>"
+	metadataFence = "---"
+	leftMetadata  = ">>"
 
-const leftIngredient = "@"
-const leftCookware = "#"
-const leftTimer = "~"
+	leftIngredient = "@"
+	leftCookware   = "#"
+	leftTimer      = "~"
 
-const leftQuantity = "{"
-const rightQuantity = "}"
-const dividerQuantity = "%"
+	leftQuantity    = "{"
+	rightQuantity   = "}"
+	dividerQuantity = "%"
 
-const leftSection = "="
-const leftNote = ">"
-const optionalMarker = "?"
-const leftPreparation = "("
-const rightPreparation = ")"
-const lineBreakMarker = `\`
+	leftSection      = "="
+	leftNote         = ">"
+	optionalMarker   = "?"
+	leftPreparation  = "("
+	rightPreparation = ")"
+	lineBreakMarker  = `\`
+)

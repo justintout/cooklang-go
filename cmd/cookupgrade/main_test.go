@@ -61,20 +61,36 @@ func TestUpgrade(t *testing.T) {
 			"---\nk: v\n---\n\n-- see [- here\n",
 		},
 		{
+			"a dash line with trailing text is not front matter",
+			"--- see below\n>> k: v\nAdd @salt.\n",
+			"---\nk: v\n---\n\n--- see below\n\nAdd @salt.\n",
+		},
+		{
+			"three dashes do not hide a block comment on the same line",
+			"--- [- notes\n>> k: v\n-]\nAdd @salt.\n",
+			"--- [- notes\n\n>> k: v\n\n-]\n\nAdd @salt.\n",
+		},
+		{
+			"CRLF line endings are normalized",
+			">> k: v\r\nAdd @salt.\r\nServe.\r\n",
+			"---\nk: v\n---\n\nAdd @salt.\n\nServe.\n",
+		},
+		{
 			"sections notes and forced line breaks are preserved",
 			"= Dough\n> Keep cold\nMix @?flour{200%g}(sifted)\\\nand @water.\n",
 			"= Dough\n\n> Keep cold\n\nMix @?flour{200%g}(sifted)\\\nand @water.\n",
 		},
 	}
 	for _, tt := range tests {
-		got, err := upgrade(tt.in)
-		if err != nil {
-			t.Errorf("%s: unexpected error: %v", tt.name, err)
-			continue
-		}
-		if got != tt.want {
-			t.Errorf("%s:\n got: %q\nwant: %q", tt.name, got, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := upgrade(tt.in)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("\n got: %q\nwant: %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -95,15 +111,18 @@ func TestUpgradeKeepsTheRecipe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := cooklang.MustParse(out)
+	r, err := cooklang.Parse(out)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(r.Steps) != 3 {
 		t.Errorf("got %d steps, want 3", len(r.Steps))
 	}
 	if r.Metadata["Author"] != "Jamie Oliver" {
 		t.Errorf("metadata lost, got: %v", r.Metadata)
 	}
-	if len(r.Ingredients["eggs"]) != 1 || len(r.Cookware["bowl"]) != 1 {
-		t.Errorf("direction items lost, got ingredients: %v cookware: %v", r.Ingredients, r.Cookware)
+	if len(r.Ingredients()) != 1 || len(r.Cookware()) != 1 {
+		t.Errorf("direction items lost, got ingredients: %v cookware: %v", r.Ingredients(), r.Cookware())
 	}
 }
 
@@ -133,8 +152,14 @@ func TestUpgradeReadsTheSameV5AndV7(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			before := cooklang.MustParseSpec(tt.Source, cooklang.SpecV5)
-			after := cooklang.MustParseSpec(out, cooklang.SpecV7)
+			before, err := cooklang.SpecV5.Parse(tt.Source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := cooklang.SpecV7.Parse(out)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if !reflect.DeepEqual(map[string]string(before.Metadata), map[string]string(after.Metadata)) {
 				t.Errorf("metadata changed by the rewrite:\nbefore: %v\nafter: %v", before.Metadata, after.Metadata)
 			}
@@ -149,8 +174,8 @@ func TestUpgradeReadsTheSameV5AndV7(t *testing.T) {
 func items(r cooklang.Recipe) [][]cooklang.DirectionItem {
 	out := make([][]cooklang.DirectionItem, 0, len(r.Steps))
 	for _, s := range r.Steps {
-		step := make([]cooklang.DirectionItem, 0, len(s.DirectionItems))
-		for _, d := range s.DirectionItems {
+		step := make([]cooklang.DirectionItem, 0, len(s.Items))
+		for _, d := range s.Items {
 			step = append(step, d.DirectionItem())
 		}
 		out = append(out, step)

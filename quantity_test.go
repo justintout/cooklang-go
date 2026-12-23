@@ -1,38 +1,40 @@
 package cooklang
 
-import (
-	"testing"
-)
+import "testing"
 
 func TestParseQuantity(t *testing.T) {
 	tests := []struct {
-		source string
-		ds     string
-		dn     float32
+		source     string
+		defaultRaw string
+		defaultVal float64
+		hasDefault bool
 
-		n    float32
-		s    string
-		unit string
+		value    float64
+		hasValue bool
+		raw      string
+		units    string
 	}{
-		{"{}", "some", -1, -1, "some", ""},
-		{"", "some", -1, -1, "some", ""},
-		{"{3}", "some", -1, 3, "3", ""},
-		{"{3.5%cups}", "some", -1, 3.5, "3.5", "cups"},
-		{"{1 1/2%oz.}", "some", -1, 1.5, "1 1/2", "oz."},
-		{"{a few%sprigs{", "some", -1, -1, "a few", "sprigs"},
-		{"{%pounds}", "some", -1, -1, "some", "pounds"},
-		{"{10%minutes}", "some", -1, 10, "10", "minutes"},
+		{"{}", "some", 0, false, 0, false, "some", ""},
+		{"", "some", 0, false, 0, false, "some", ""},
+		{"{3}", "some", 0, false, 3, true, "3", ""},
+		{"{3.5%cups}", "some", 0, false, 3.5, true, "3.5", "cups"},
+		{"{1 1/2%oz.}", "some", 0, false, 1.5, true, "1 1/2", "oz."},
+		{"{a few%sprigs}", "some", 0, false, 0, false, "a few", "sprigs"},
+		{"{%pounds}", "some", 0, false, 0, false, "some", "pounds"},
+		{"{10%minutes}", "some", 0, false, 10, true, "10", "minutes"},
+		{"{01/2%cup}", "some", 0, false, 0, false, "01/2", "cup"},
+		{"{1 / 2%cup}", "some", 0, false, 0.5, true, "1 / 2", "cup"},
 	}
 	for _, tt := range tests {
-		q := parseQuantity(tt.source, tt.ds, tt.dn)
-		if q.N != tt.n {
-			t.Errorf("numeric quantity for %q incorrect: got: %.2f, want: %.2f", tt.source, q.N, tt.n)
+		q := parseQuantity(tt.source, tt.defaultRaw, tt.defaultVal, tt.hasDefault)
+		if q.Value != tt.value || q.HasValue != tt.hasValue {
+			t.Errorf("numeric quantity for %q incorrect: got (%.2f, %v), want (%.2f, %v)", tt.source, q.Value, q.HasValue, tt.value, tt.hasValue)
 		}
-		if q.S != tt.s {
-			t.Errorf("string quantity for %q incorrect: got: %q, want: %q", tt.source, q.S, tt.s)
+		if q.Raw != tt.raw {
+			t.Errorf("raw quantity for %q incorrect: got %q, want %q", tt.source, q.Raw, tt.raw)
 		}
-		if q.Units != tt.unit {
-			t.Errorf("unit for %q incorrect: got: %q, want: %q", tt.source, q.Units, tt.unit)
+		if q.Units != tt.units {
+			t.Errorf("units for %q incorrect: got %q, want %q", tt.source, q.Units, tt.units)
 		}
 	}
 }

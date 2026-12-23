@@ -7,8 +7,8 @@ directly. Each recipe shows its metadata, ingredients and cookware in order of
 first use, and its numbered steps.
 
 ```
-$ go run ./cmd/cooktui ~/recipes
-$ go run ./cmd/cooktui -spec auto ../pcook
+$ go -C cmd/cooktui run . ~/recipes
+$ go -C cmd/cooktui run . -spec auto ../pcook
 ```
 
 `-spec` takes the same versions as `pcook`.

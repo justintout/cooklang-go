@@ -39,7 +39,7 @@ func main() {
 	}
 	out, err := upgrade(string(b))
 	if err != nil {
-		fail(fmt.Errorf("%s: %v", flag.Arg(0), err))
+		fail(fmt.Errorf("%s: %w", flag.Arg(0), err))
 	}
 	fmt.Print(out)
 }
@@ -51,7 +51,8 @@ func fail(err error) {
 
 // upgrade rewrites a version 5 recipe for version 7.
 func upgrade(input string) (string, error) {
-	if strings.HasPrefix(input, fence) {
+	input = strings.ReplaceAll(input, "\r\n", "\n")
+	if atFence(input) {
 		return "", errors.New("already opens with YAML front matter, so it is not a version 5 recipe")
 	}
 
@@ -81,6 +82,12 @@ func upgrade(input string) (string, error) {
 	return strings.Join(out, "\n") + "\n", nil
 }
 
+// atFence reports whether s opens with a line that is exactly "---".
+func atFence(s string) bool {
+	rest, ok := strings.CutPrefix(s, fence)
+	return ok && (rest == "" || strings.HasPrefix(rest, "\n"))
+}
+
 // metadataLine returns the "key: value" text of a version 5 metadata line.
 func metadataLine(line string) (string, bool) {
 	if !strings.HasPrefix(line, metadataIn) {
@@ -93,7 +100,7 @@ func metadataLine(line string) (string, bool) {
 // whether it began inside one. A block comment runs from "[-" to the first
 // "-]" and outlives its line, so a ">>" between the two is comment text and
 // not metadata. A line comment ends at the newline, so it only hides a "[-"
-// that shares its line.
+// that shares its line. Runs of three or more dashes are not line comments.
 func scanComments(line string, inComment bool) bool {
 	for i := 0; i < len(line); {
 		if inComment {
@@ -106,14 +113,36 @@ func scanComments(line string, inComment bool) bool {
 			continue
 		}
 		blockAt := strings.Index(line[i:], blockComment)
-		lineAt := strings.Index(line[i:], lineComment)
+		if blockAt >= 0 {
+			blockAt += i
+		}
+		lineAt := findLineComment(line, i)
 		if blockAt < 0 || (lineAt >= 0 && lineAt < blockAt) {
 			return false
 		}
 		inComment = true
-		i += blockAt + len(blockComment)
+		i = blockAt + len(blockComment)
 	}
 	return inComment
+}
+
+// findLineComment returns the index of the first "--" at or after start that
+// is not part of a longer run of dashes, or -1 if none exists.
+func findLineComment(line string, start int) int {
+	for i := start; i < len(line); {
+		j := strings.Index(line[i:], lineComment)
+		if j < 0 {
+			return -1
+		}
+		pos := i + j
+		prevDash := pos > 0 && line[pos-1] == '-'
+		nextDash := pos+len(lineComment) < len(line) && line[pos+len(lineComment)] == '-'
+		if !prevDash && !nextDash {
+			return pos
+		}
+		i = pos + 1
+	}
+	return -1
 }
 
 // separated puts a blank line between each pair of lines and drops the blank

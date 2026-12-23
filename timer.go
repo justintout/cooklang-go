@@ -5,61 +5,60 @@ import (
 	"strings"
 )
 
-// Timer represents a timer used in a recipe
+// Timer represents a timer used in a recipe.
 type Timer struct {
-	Name string `json:"name"`
-	Quantity
+	Name     string
+	Quantity Quantity
 
 	raw string
 }
 
-// NewTimer creates a new Timer from a timer definition. A timer without a
-// duration, such as "~rest", has an empty quantity.
-func NewTimer(source string) *Timer {
+// NewTimer parses a Cooklang timer definition. A timer without a duration,
+// such as "~rest", has an empty quantity.
+func NewTimer(source string) Timer {
 	t := Timer{raw: source}
-	ns := strings.IndexRune(source, '~') + 1
-	qs := strings.IndexRune(source, '{')
+	s := strings.TrimPrefix(source, leftTimer)
+	qs := strings.IndexRune(s, '{')
 	if qs == -1 {
-		t.Name = strings.TrimSpace(source[ns:])
-		t.Quantity = Quantity{N: -1}
-		return &t
+		t.Name = strings.TrimSpace(s)
+		return t
 	}
-	t.Name = strings.TrimSpace(source[ns:qs])
-	if q, err := strictParseQuantity(source[qs:]); err == nil {
+	t.Name = strings.TrimSpace(s[:qs])
+	if q, err := strictParseQuantity(s[qs:]); err == nil {
 		t.Quantity = q
 	} else {
-		// A malformed duration is kept as written rather than dropped, and
-		// a library must not print.
-		t.Quantity = parseQuantity(source[qs:], "", -1)
+		t.Quantity = parseQuantity(s[qs:], "", 0, false)
 	}
-	return &t
+	return t
 }
 
-// String implements Stringer for Timer
+func (Timer) stepItem() {}
+
 func (t Timer) String() string {
 	return t.raw
 }
 
-// DirectionItem creates a new direction item from the Timer
+// DirectionItem converts the timer to a DirectionItem.
 func (t Timer) DirectionItem() DirectionItem {
 	return DirectionItem{
 		Type:     "timer",
 		Name:     t.Name,
 		Quantity: t.Quantity.Canonical(),
-		Units:    t.Units,
+		Units:    t.Quantity.Units,
 	}
 }
 
-// MarshalJSON implements json.Marshaler for Timer
+// MarshalJSON implements json.Marshaler for Timer.
 func (t Timer) MarshalJSON() ([]byte, error) {
-	tt := struct {
+	return json.Marshal(struct {
+		Type     string `json:"type"`
 		Name     string `json:"name,omitempty"`
 		Quantity string `json:"quantity"`
 		Units    string `json:"units"`
 	}{
+		Type:     "timer",
 		Name:     t.Name,
-		Quantity: t.Quantity.S,
-		Units:    t.Units,
-	}
-	return json.Marshal(tt)
+		Quantity: t.Quantity.Raw,
+		Units:    t.Quantity.Units,
+	})
 }

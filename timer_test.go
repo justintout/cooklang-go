@@ -1,18 +1,19 @@
-package cooklang
+package cooklang_test
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"testing"
 
-	"go.yaml.in/yaml/v3"
+	"github.com/justintout/cooklang-go"
 )
 
 func TestNewTimer(t *testing.T) {
 	tests := []struct {
 		source string
 		name   string
-		s      string
+		raw    string
 		units  string
 	}{
 		{"~{10%minutes}", "", "10", "minutes"},
@@ -20,17 +21,19 @@ func TestNewTimer(t *testing.T) {
 		{"~rest", "rest", "", ""},
 		// no "%" divider: the duration is kept as written
 		{"~steep{5}", "steep", "5", ""},
+		// unclosed brace does not panic
+		{"~foo{", "foo", "", ""},
 	}
 	for _, tt := range tests {
-		timer := NewTimer(tt.source)
+		timer := cooklang.NewTimer(tt.source)
 		if timer.Name != tt.name {
 			t.Errorf("wrong name for %q: got: %q, want: %q", tt.source, timer.Name, tt.name)
 		}
-		if timer.S != tt.s {
-			t.Errorf("wrong string quantity for %q: got: %q, want: %q", tt.source, timer.S, tt.s)
+		if timer.Quantity.Raw != tt.raw {
+			t.Errorf("wrong raw quantity for %q: got: %q, want: %q", tt.source, timer.Quantity.Raw, tt.raw)
 		}
-		if timer.Units != tt.units {
-			t.Errorf("wrong units for %q: got: %q, want: %q", tt.source, timer.Units, tt.units)
+		if timer.Quantity.Units != tt.units {
+			t.Errorf("wrong units for %q: got: %q, want: %q", tt.source, timer.Quantity.Units, tt.units)
 		}
 	}
 }
@@ -39,10 +42,13 @@ func TestNewTimer(t *testing.T) {
 // write to stdout.
 func TestLibraryIsQuiet(t *testing.T) {
 	out := captureStdout(t, func() {
-		NewTimer("~steep{5}")
-		r := MustParse("Add @salt.\n")
-		if _, err := yaml.Marshal(&r); err != nil {
-			t.Errorf("failed to marshal: %v", err)
+		cooklang.NewTimer("~steep{5}")
+		r, err := cooklang.Parse("Add @salt.\n")
+		if err != nil {
+			t.Errorf("Parse failed: %v", err)
+		}
+		if _, err := json.Marshal(r); err != nil {
+			t.Errorf("json.Marshal failed: %v", err)
 		}
 	})
 	if out != "" {
@@ -57,10 +63,21 @@ func captureStdout(t *testing.T, f func()) string {
 	if err != nil {
 		t.Fatalf("failed to create pipe: %v", err)
 	}
+	defer r.Close()
+
 	os.Stdout = w
-	f()
-	w.Close()
-	os.Stdout = orig
-	out, _ := io.ReadAll(r)
+	defer func() {
+		os.Stdout = orig
+	}()
+
+	func() {
+		defer w.Close()
+		f()
+	}()
+
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("failed to read pipe: %v", err)
+	}
 	return string(out)
 }

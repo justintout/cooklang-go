@@ -19,10 +19,16 @@ var (
 	help       = lipgloss.NewStyle().Faint(true)
 )
 
+type summaryItem struct {
+	name    string
+	amounts []string
+}
+
 // render lays out a recipe as text wrapped to width.
 func render(r cooklang.Recipe, width int) string {
 	var b strings.Builder
-	b.WriteString(heading.Render(r.Name) + "\n")
+	b.WriteString(heading.Render(r.Name))
+	b.WriteByte('\n')
 
 	keys := make([]string, 0, len(r.Metadata))
 	for k := range r.Metadata {
@@ -35,35 +41,23 @@ func render(r cooklang.Recipe, width int) string {
 		fmt.Fprintf(&b, "%s: %s\n", k, r.Metadata[k])
 	}
 
-	// The recipe keeps its totals in maps, so the steps give the order.
-	var ingredients, tools []string
-	for _, s := range r.Steps {
-		for _, i := range s.Ingredients {
-			if !slices.Contains(ingredients, i.Name) {
-				ingredients = append(ingredients, i.Name)
-			}
-		}
-		for _, c := range s.Cookware {
-			if !slices.Contains(tools, c.Name) {
-				tools = append(tools, c.Name)
-			}
-		}
-	}
-	section(&b, "Ingredients", ingredients, r.Ingredients)
-	section(&b, "Cookware", tools, r.Cookware)
+	section(&b, "Ingredients", groupIngredients(r.Ingredients()))
+	section(&b, "Cookware", groupCookware(r.Cookware()))
 
-	b.WriteString("\n" + heading.Render("Steps") + "\n")
+	b.WriteByte('\n')
+	b.WriteString(heading.Render("Steps"))
+	b.WriteByte('\n')
 	for _, s := range r.Steps {
 		var line strings.Builder
-		for _, d := range s.DirectionItems {
+		for _, d := range s.Items {
 			switch d := d.(type) {
-			case *cooklang.Text:
+			case cooklang.Text:
 				line.WriteString(d.Value)
-			case *cooklang.Ingredient:
+			case cooklang.Ingredient:
 				line.WriteString(ingredient.Render(d.Name))
-			case *cooklang.Cookware:
+			case cooklang.Cookware:
 				line.WriteString(cookware.Render(d.Name))
-			case *cooklang.Timer:
+			case cooklang.Timer:
 				line.WriteString(timer.Render(strings.TrimSpace(d.Name + " " + d.Quantity.String())))
 			}
 		}
@@ -75,12 +69,42 @@ func render(r cooklang.Recipe, width int) string {
 	return b.String()
 }
 
-func section(b *strings.Builder, title string, names []string, amounts map[string][]string) {
-	if len(names) == 0 {
+func groupIngredients(items []cooklang.Ingredient) []summaryItem {
+	var out []summaryItem
+	index := make(map[string]int, len(items))
+	for _, it := range items {
+		if idx, ok := index[it.Name]; ok {
+			out[idx].amounts = append(out[idx].amounts, it.Quantity.String())
+			continue
+		}
+		index[it.Name] = len(out)
+		out = append(out, summaryItem{name: it.Name, amounts: []string{it.Quantity.String()}})
+	}
+	return out
+}
+
+func groupCookware(items []cooklang.Cookware) []summaryItem {
+	var out []summaryItem
+	index := make(map[string]int, len(items))
+	for _, it := range items {
+		if idx, ok := index[it.Name]; ok {
+			out[idx].amounts = append(out[idx].amounts, it.Quantity.String())
+			continue
+		}
+		index[it.Name] = len(out)
+		out = append(out, summaryItem{name: it.Name, amounts: []string{it.Quantity.String()}})
+	}
+	return out
+}
+
+func section(b *strings.Builder, title string, items []summaryItem) {
+	if len(items) == 0 {
 		return
 	}
-	b.WriteString("\n" + heading.Render(title) + "\n")
-	for _, n := range names {
-		fmt.Fprintf(b, "  • %s  %s\n", n, help.Render(strings.Join(amounts[n], " + ")))
+	b.WriteByte('\n')
+	b.WriteString(heading.Render(title))
+	b.WriteByte('\n')
+	for _, it := range items {
+		fmt.Fprintf(b, "  • %s  %s\n", it.name, help.Render(strings.Join(it.amounts, " + ")))
 	}
 }

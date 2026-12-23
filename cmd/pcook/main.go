@@ -31,12 +31,13 @@ func main() {
 		fail(err)
 	}
 
-	r := cooklang.MustParseSpec(src, spec)
-	j, err := json.Marshal(r)
+	r, err := spec.Parse(src)
 	if err != nil {
 		fail(err)
 	}
-	fmt.Println(string(j))
+	if err := json.NewEncoder(os.Stdout).Encode(r); err != nil {
+		fail(err)
+	}
 }
 
 func fail(err error) {
@@ -44,18 +45,9 @@ func fail(err error) {
 	os.Exit(1)
 }
 
-// resolve reports the spec version to read src as. Version 6 resolves to the
-// version 5 rules: the official test files for the two hold the same
-// expectations, so this parser has no way to tell a recipe of one from the
-// other.
 func resolve(version, src string) (cooklang.Spec, error) {
-	switch strings.ToLower(version) {
-	case "5", "6":
-		return cooklang.SpecV5, nil
-	case "7", "latest":
-		return cooklang.SpecV7, nil
-	case "auto":
+	if strings.EqualFold(version, "auto") {
 		return cooklang.Detect(src), nil
 	}
-	return 0, fmt.Errorf("unknown spec version %q", version)
+	return cooklang.ParseVersion(version)
 }

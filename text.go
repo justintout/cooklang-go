@@ -2,26 +2,23 @@ package cooklang
 
 import "encoding/json"
 
-// Text is text in a recipe
+// Text represents plain text in a recipe step.
 type Text struct {
-	Type  string `json:"type"`
-	Value string `json:"value"`
+	Value string
 }
 
-// NewText returns new recipe text
-func NewText(value string) *Text {
-	return &Text{
-		Type:  "text",
-		Value: value,
-	}
+// NewText creates a Text item with the given value.
+func NewText(value string) Text {
+	return Text{Value: value}
 }
 
-// String implements Stringer for Text
+func (Text) stepItem() {}
+
 func (t Text) String() string {
 	return t.Value
 }
 
-// DirectionItem outputs a new direction item for the Text
+// DirectionItem converts the text to a DirectionItem.
 func (t Text) DirectionItem() DirectionItem {
 	return DirectionItem{
 		Type:  "text",
@@ -29,11 +26,13 @@ func (t Text) DirectionItem() DirectionItem {
 	}
 }
 
-// MarshalJSON implements json.Marshaler
+// MarshalJSON implements json.Marshaler for Text.
 func (t Text) MarshalJSON() ([]byte, error) {
-	m := map[string]string{
-		"type":  "text",
-		"value": t.Value,
-	}
-	return json.Marshal(m)
+	return json.Marshal(struct {
+		Type  string `json:"type"`
+		Value string `json:"value"`
+	}{
+		Type:  "text",
+		Value: t.Value,
+	})
 }

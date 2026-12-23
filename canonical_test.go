@@ -1,6 +1,7 @@
 package cooklang_test
 
 import (
+	"maps"
 	"os"
 	"reflect"
 	"testing"
@@ -48,16 +49,19 @@ func TestCanonical(t *testing.T) {
 			t.Logf("canonical tests version %s\n", tests.Version)
 			for name, test := range tests.Tests {
 				t.Run(name, func(t *testing.T) {
-					r := cooklang.MustParseSpec(test.Source, suite.spec)
+					r, err := suite.spec.Parse(test.Source)
+					if err != nil {
+						t.Fatalf("Parse failed: %v", err)
+					}
 
-					if !equalMetadata(r.Metadata, test.Result.Metadata) {
+					if !maps.Equal(map[string]string(r.Metadata), test.Result.Metadata) {
 						t.Errorf("wrong metadata, got: %v, want: %v", r.Metadata, test.Result.Metadata)
 					}
 
 					got := make([][]cooklang.DirectionItem, 0, len(r.Steps))
 					for _, s := range r.Steps {
-						step := make([]cooklang.DirectionItem, 0, len(s.DirectionItems))
-						for _, d := range s.DirectionItems {
+						step := make([]cooklang.DirectionItem, 0, len(s.Items))
+						for _, d := range s.Items {
 							step = append(step, d.DirectionItem())
 						}
 						got = append(got, step)
@@ -72,19 +76,6 @@ func TestCanonical(t *testing.T) {
 			}
 		})
 	}
-}
-
-// equalMetadata treats a nil map and an empty one as the same thing.
-func equalMetadata(got cooklang.Metadata, want map[string]string) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	for k, v := range want {
-		if got[k] != v {
-			return false
-		}
-	}
-	return true
 }
 
 func dumpSteps(steps [][]cooklang.DirectionItem) string {

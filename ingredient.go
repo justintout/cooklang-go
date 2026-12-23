@@ -5,45 +5,43 @@ import (
 	"strings"
 )
 
-// Ingredient represents an ingredient used in a recipe
+// Ingredient represents an ingredient used in a recipe.
 type Ingredient struct {
-	Name string
-	Quantity
+	Name        string
+	Quantity    Quantity
 	Optional    bool
 	Preparation string
-	Note        string
 
 	raw string
 }
 
-// NewIngredient creates a new Ingredient from an ingredient definition
-func NewIngredient(source string) *Ingredient {
+// NewIngredient parses a Cooklang ingredient definition.
+func NewIngredient(source string) Ingredient {
 	i := Ingredient{raw: source}
-	source = strings.TrimSpace(strings.TrimPrefix(source, leftIngredient))
-	if strings.HasPrefix(source, optionalMarker) {
+	s := strings.TrimSpace(strings.TrimPrefix(source, leftIngredient))
+	if rest, ok := strings.CutPrefix(s, optionalMarker); ok {
 		i.Optional = true
-		source = strings.TrimPrefix(source, optionalMarker)
+		s = rest
 	}
-	if strings.HasSuffix(source, rightPreparation) {
-		if qe := strings.IndexRune(source, '}'); qe >= 0 && qe+1 < len(source) && strings.HasPrefix(source[qe+1:], leftPreparation) {
-			i.Preparation = strings.TrimSpace(source[qe+2 : len(source)-1])
-			i.Note = i.Preparation
-			source = source[:qe+1]
+	if strings.HasSuffix(s, rightPreparation) {
+		if qe := strings.IndexRune(s, '}'); qe >= 0 && qe+1 < len(s) && strings.HasPrefix(s[qe+1:], leftPreparation) {
+			i.Preparation = strings.TrimSpace(s[qe+2 : len(s)-1])
+			s = s[:qe+1]
 		} else if qe < 0 {
-			if ps := strings.IndexRune(source, '('); ps >= 0 {
-				i.Preparation = strings.TrimSpace(source[ps+1 : len(source)-1])
-				i.Note = i.Preparation
-				source = source[:ps]
+			if ps := strings.IndexRune(s, '('); ps >= 0 {
+				i.Preparation = strings.TrimSpace(s[ps+1 : len(s)-1])
+				s = s[:ps]
 			}
 		}
 	}
-	if !strings.HasSuffix(source, "}") {
-		source += "{}"
+	if qs := strings.IndexRune(s, '{'); qs >= 0 {
+		i.Name = strings.TrimSpace(s[:qs])
+		i.Quantity = parseQuantity(s[qs:], "some", 0, false)
+	} else {
+		i.Name = strings.TrimSpace(s)
+		i.Quantity = Quantity{Raw: "some"}
 	}
-	qs := strings.IndexRune(source, '{')
-	i.Quantity = parseQuantity(source[qs:], "some", -1)
-	i.Name = strings.TrimSpace(source[:qs])
-	return &i
+	return i
 }
 
 // IsReference reports whether the ingredient references another Cooklang
@@ -61,25 +59,27 @@ func (i Ingredient) ReferencePath() string {
 	return i.Name
 }
 
+func (Ingredient) stepItem() {}
+
 func (i Ingredient) String() string {
 	return i.raw
 }
 
-// DirectionItem creates a new DirectionItem from the Ingredient
+// DirectionItem converts the ingredient to a DirectionItem.
 func (i Ingredient) DirectionItem() DirectionItem {
 	return DirectionItem{
 		Type:        "ingredient",
 		Name:        i.Name,
 		Quantity:    i.Quantity.Canonical(),
-		Units:       i.Units,
+		Units:       i.Quantity.Units,
 		Optional:    i.Optional,
 		Preparation: i.Preparation,
 	}
 }
 
-// MarshalJSON implements json.Marshaler for Ingredient
+// MarshalJSON implements json.Marshaler for Ingredient.
 func (i Ingredient) MarshalJSON() ([]byte, error) {
-	ii := struct {
+	return json.Marshal(struct {
 		Type        string `json:"type"`
 		Name        string `json:"name"`
 		Quantity    string `json:"quantity"`
@@ -89,11 +89,9 @@ func (i Ingredient) MarshalJSON() ([]byte, error) {
 	}{
 		Type:        "ingredient",
 		Name:        i.Name,
-		Quantity:    i.S,
-		Units:       i.Units,
+		Quantity:    i.Quantity.Raw,
+		Units:       i.Quantity.Units,
 		Optional:    i.Optional,
 		Preparation: i.Preparation,
-	}
-
-	return json.Marshal(ii)
+	})
 }

@@ -1,7 +1,3 @@
-// the lexer is based on rob pike's "lexical scanning in go" talk
-// from 2011: https://talks.golang.org/2011/lex.slide#1
-// i think he's said at this point its out dated and would do things
-// differently. need to research this.
 package cooklang
 
 import (
@@ -15,21 +11,18 @@ type stateFn func(*lexer) stateFn
 type itemType int
 
 const (
-	itemError itemType = iota
-	itemEOF
+	itemEOF itemType = iota
 	itemText
 	itemComment
 	itemMetadata
+	itemFrontMatter
 	itemStep
 	itemSection
 	itemNote
 	itemLineBreak
 	itemIngredient
-	//
 	itemCookware
-	//
 	itemTimer
-	//
 )
 
 type item struct {
@@ -44,24 +37,31 @@ type lexer struct {
 	lineStart int
 	pos       int
 	width     int
-	items     chan item
+	state     stateFn
+	items     []item
 }
 
-func lex(input string, spec Spec) (*lexer, chan item) {
-	l := &lexer{
-		input: input,
+func newLexer(input string, spec Spec) *lexer {
+	return &lexer{
+		input: strings.ReplaceAll(input, "\r\n", "\n"),
 		spec:  spec,
-		items: make(chan item),
+		state: lexStart,
 	}
-	go l.run()
-	return l, l.items
 }
 
-func (l *lexer) run() {
-	for state := lexText; state != nil; {
-		state = state(l)
+func (l *lexer) nextItem() item {
+	for len(l.items) == 0 {
+		if l.state == nil {
+			return item{typ: itemEOF}
+		}
+		l.state = l.state(l)
 	}
-	close(l.items)
+	it := l.items[0]
+	l.items = l.items[1:]
+	if len(l.items) == 0 {
+		l.items = l.items[:0]
+	}
+	return it
 }
 
 func (l *lexer) next() (r rune) {
@@ -85,18 +85,12 @@ func (l *lexer) peek() rune {
 }
 
 func (l *lexer) peekSpecial() rune {
-	p := l.pos
-	for {
-		r := l.next()
-		if r == eof {
-			l.pos = p
-			return eof
-		}
-		if strings.ContainsRune(special, r) {
-			l.pos = p
-			return r
-		}
+	i := strings.IndexAny(l.input[l.pos:], special)
+	if i < 0 {
+		return eof
 	}
+	r, _ := utf8.DecodeRuneInString(l.input[l.pos+i:])
+	return r
 }
 
 func (l *lexer) accept(valid string) bool {
@@ -112,6 +106,7 @@ func (l *lexer) accept(valid string) bool {
 func (l *lexer) acceptString(prefix string) bool {
 	if strings.HasPrefix(l.input[l.pos:], prefix) {
 		l.pos += len(prefix)
+		l.width = 0
 		return true
 	}
 	return false
@@ -121,7 +116,7 @@ func (l *lexer) acceptString(prefix string) bool {
 // delimiter of the YAML front matter block.
 func atFence(s string) bool {
 	rest, ok := strings.CutPrefix(s, metadataFence)
-	return ok && (rest == "" || strings.HasPrefix(rest, "\n"))
+	return ok && (rest == "" || strings.HasPrefix(rest, "\n") || strings.HasPrefix(rest, "\r\n"))
 }
 
 // atMetadataFence reports whether the lexer sits on a front matter fence.
@@ -140,7 +135,7 @@ func (l *lexer) atLineComment() bool {
 	if strings.HasPrefix(rest, "-") {
 		return false
 	}
-	// the scan reaches the second dash of a longer run, so check behind too
+	// The scan reaches the second dash of a longer run, so check behind too.
 	return l.pos == 0 || l.input[l.pos-1] != '-'
 }
 
@@ -155,13 +150,14 @@ func (l *lexer) nameless() bool {
 // scanned since floor, which is where a name that is not delimited by braces
 // ends. It reports whether any name is left, which it is not when the word
 // opens with punctuation. Relative recipe paths opening with "./" or "../"
-// keep their path separators and internal dots, dashes and underscores.
+// keep their path separators and internal dots, dashes, and underscores.
 func (l *lexer) cutAtWordEnd(floor int) bool {
 	word := l.input[floor:l.pos]
 	if strings.HasPrefix(word, "./") || strings.HasPrefix(word, "../") {
 		for i, r := range word {
 			if unicode.IsSpace(r) {
 				l.pos = floor + i
+				l.width = 0
 				return i > 0
 			}
 			if unicode.IsPunct(r) {
@@ -175,6 +171,7 @@ func (l *lexer) cutAtWordEnd(floor int) bool {
 					}
 				}
 				l.pos = floor + i
+				l.width = 0
 				return i > 0
 			}
 		}
@@ -183,6 +180,7 @@ func (l *lexer) cutAtWordEnd(floor int) bool {
 	for i, r := range word {
 		if unicode.IsPunct(r) || unicode.IsSpace(r) {
 			l.pos = floor + i
+			l.width = 0
 			return i > 0
 		}
 	}
@@ -204,15 +202,19 @@ func (l *lexer) acceptPreparation() {
 		return
 	}
 	l.pos += len(leftPreparation) + closeIdx + len(rightPreparation)
+	l.width = 0
 }
 
-func (l *lexer) acceptUntil(valid string) {
-	for !strings.ContainsRune(valid, l.next()) && l.peek() != eof {
+func (l *lexer) acceptUntil(chars string) {
+	if i := strings.IndexAny(l.input[l.pos:], chars); i >= 0 {
+		l.pos += i
+	} else {
+		l.pos = len(l.input)
 	}
-	l.backup()
+	l.width = 0
 }
 
 func (l *lexer) emit(t itemType) {
-	l.items <- item{t, l.input[l.start:l.pos]}
+	l.items = append(l.items, item{t, l.input[l.start:l.pos]})
 	l.start = l.pos
 }

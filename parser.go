@@ -2,120 +2,84 @@ package cooklang
 
 import (
 	"fmt"
+	"io"
 	"os"
 )
 
-// MustParseFile calls ParseFile and panics on error
-func MustParseFile(path string) Recipe {
-	r, err := ParseFile(path)
-	if err != nil {
-		panic(err)
-	}
-	return r
-}
-
-// ParseFile parses the file at the given path as a Cooklang recipe of the
-// latest spec version
-func ParseFile(path string) (Recipe, error) {
-	return ParseFileSpec(path, latest)
-}
-
-// MustParseFileSpec calls ParseFileSpec and panics on error
-func MustParseFileSpec(path string, spec Spec) Recipe {
-	r, err := ParseFileSpec(path, spec)
-	if err != nil {
-		panic(err)
-	}
-	return r
-}
-
-// ParseFileSpec parses the file at the given path as a recipe of the given
-// spec version
-func ParseFileSpec(path string, spec Spec) (Recipe, error) {
-	c, err := os.ReadFile(path)
-	if err != nil {
-		return Recipe{}, fmt.Errorf("failed to parse %q: %v", path, err)
-	}
-	return parse(string(c), spec)
-}
-
-// MustParse calls Parse and panics on error
-func MustParse(input string) Recipe {
-	r, err := Parse(input)
-	if err != nil {
-		panic(err)
-	}
-	return r
-}
-
-// Parse parses the input string as a Cooklang recipe of the latest spec
-// version
+// Parse parses input as a Cooklang recipe using the latest spec version.
 func Parse(input string) (Recipe, error) {
-	return parse(input, latest)
+	return latest.Parse(input)
 }
 
-// MustParseSpec calls ParseSpec and panics on error
-func MustParseSpec(input string, spec Spec) Recipe {
-	r, err := ParseSpec(input, spec)
-	if err != nil {
-		panic(err)
+// ParseReader reads and parses a Cooklang recipe from r using the latest spec
+// version.
+func ParseReader(r io.Reader) (Recipe, error) {
+	return latest.ParseReader(r)
+}
+
+// ParseFile reads and parses the Cooklang recipe file at path using the latest
+// spec version.
+func ParseFile(path string) (Recipe, error) {
+	return latest.ParseFile(path)
+}
+
+// Parse parses input as a Cooklang recipe under spec s.
+func (s Spec) Parse(input string) (Recipe, error) {
+	if !s.known() {
+		return Recipe{}, fmt.Errorf("unknown spec version %d", int(s))
 	}
-	return r
-}
-
-// ParseSpec parses the input string as a recipe of the given spec version
-func ParseSpec(input string, spec Spec) (Recipe, error) {
-	return parse(input, spec)
-}
-
-func parse(input string, spec Spec) (Recipe, error) {
-	if !spec.known() {
-		return Recipe{}, fmt.Errorf("unknown spec version %d", int(spec))
+	l := newLexer(input, s)
+	recipe := Recipe{
+		Metadata: make(Metadata),
+		Steps:    make([]Step, 0),
 	}
-	_, items := lex(input, spec)
-	recipe := NewRecipe("recipe")
-	step := &Step{}
+	var step Step
 	var note *Note
 	// A step is a paragraph: a blank line ends it, while a single line break
 	// inside it renders as a space and keeps the step going. Before version 7
 	// every line was its own step, so there a newline ends the step instead.
-	lineSteps := spec == SpecV5
+	lineSteps := s == SpecV5
 	lineBreak := false
 	forcedBreak := false
 
 	flush := func() {
-		if !step.Zero() {
+		if !step.IsZero() {
 			recipe.AddStep(step)
 		}
 		if note != nil {
-			recipe.AddNote(note)
+			recipe.AddNote(*note)
 			note = nil
 		}
-		step = &Step{}
+		step = Step{}
 		lineBreak = false
 		forcedBreak = false
 	}
 
-	for item := range items {
-		switch item.typ {
+	for it := l.nextItem(); it.typ != itemEOF; it = l.nextItem() {
+		switch it.typ {
 		case itemMetadata:
-			recipe.Metadata.Add(item.val)
+			recipe.Metadata.Add(it.val)
+		case itemFrontMatter:
+			if err := recipe.Metadata.parseYAML(it.val); err != nil {
+				return Recipe{}, err
+			}
 		case itemComment:
 		case itemSection:
 			flush()
-			recipe.AddSection(NewSection(item.val))
+			recipe.AddSection(NewSection(it.val))
 		case itemNote:
-			if !step.Zero() {
+			if !step.IsZero() {
 				flush()
 			}
 			if note == nil {
-				note = NewNote(item.val)
+				n := NewNote(it.val)
+				note = &n
 			} else if forcedBreak {
-				note.Value += "\n" + item.val
+				note.Value += "\n" + it.val
 			} else if lineBreak {
-				note.Value += " " + item.val
+				note.Value += " " + it.val
 			} else {
-				note.Value += item.val
+				note.Value += it.val
 			}
 			lineBreak = false
 			forcedBreak = false
@@ -123,8 +87,8 @@ func parse(input string, spec Spec) (Recipe, error) {
 			if forcedBreak {
 				if note != nil {
 					note.Value += "\n"
-				} else if !step.Zero() {
-					step.AddJoinedText(NewText("\n"))
+				} else if !step.IsZero() {
+					step.addJoinedText(NewText("\n"))
 				}
 			}
 			forcedBreak = true
@@ -132,23 +96,23 @@ func parse(input string, spec Spec) (Recipe, error) {
 		case itemText:
 			if note != nil {
 				if forcedBreak {
-					note.Value += "\n" + item.val
+					note.Value += "\n" + it.val
 				} else if lineBreak {
-					note.Value += " " + item.val
+					note.Value += " " + it.val
 				} else {
-					note.Value += item.val
+					note.Value += it.val
 				}
 				lineBreak = false
 				forcedBreak = false
 				continue
 			}
-			text := NewText(item.val)
+			text := NewText(it.val)
 			if forcedBreak {
 				text.Value = "\n" + text.Value
 			} else if lineBreak {
 				text.Value = " " + text.Value
 			}
-			step.AddJoinedText(text)
+			step.addJoinedText(text)
 			lineBreak = false
 			forcedBreak = false
 		case itemIngredient:
@@ -156,34 +120,33 @@ func parse(input string, spec Spec) (Recipe, error) {
 				flush()
 			}
 			if forcedBreak {
-				step.AddJoinedText(NewText("\n"))
+				step.addJoinedText(NewText("\n"))
 				forcedBreak = false
 			}
-			step.AddIngredient(NewIngredient(item.val))
+			step.Add(NewIngredient(it.val))
 			lineBreak = false
 		case itemCookware:
 			if note != nil {
 				flush()
 			}
 			if forcedBreak {
-				step.AddJoinedText(NewText("\n"))
+				step.addJoinedText(NewText("\n"))
 				forcedBreak = false
 			}
-			step.AddCookware(NewCookware(item.val))
+			step.Add(NewCookware(it.val))
 			lineBreak = false
 		case itemTimer:
 			if note != nil {
 				flush()
 			}
 			if forcedBreak {
-				step.AddJoinedText(NewText("\n"))
+				step.addJoinedText(NewText("\n"))
 				forcedBreak = false
 			}
-			step.AddTimer(NewTimer(item.val))
+			step.Add(NewTimer(it.val))
 			lineBreak = false
 		case itemStep:
-			if step.Zero() && note == nil {
-				// a blank line between steps, or before any content
+			if step.IsZero() && note == nil {
 				continue
 			}
 			if lineBreak || forcedBreak || lineSteps {
@@ -193,9 +156,27 @@ func parse(input string, spec Spec) (Recipe, error) {
 			lineBreak = true
 		}
 	}
-	// The last line of a file need not end with a newline, so the trailing
-	// step has to be flushed here as well.
+	// The last line of a file need not end with a newline, so flush any
+	// trailing step or note here.
 	flush()
 
 	return recipe, nil
+}
+
+// ParseReader reads and parses a Cooklang recipe from r under spec s.
+func (s Spec) ParseReader(r io.Reader) (Recipe, error) {
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return Recipe{}, fmt.Errorf("read recipe: %w", err)
+	}
+	return s.Parse(string(b))
+}
+
+// ParseFile reads and parses the Cooklang recipe file at path under spec s.
+func (s Spec) ParseFile(path string) (Recipe, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return Recipe{}, fmt.Errorf("read %q: %w", path, err)
+	}
+	return s.Parse(string(b))
 }

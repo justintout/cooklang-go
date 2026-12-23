@@ -20,18 +20,33 @@ jobs:
     - uses: actions/setup-go@v7
       with:
         go-version-file: go.mod
+    - name: vet
+      run: go vet ./...
     - name: run tests
-      # '^[^TestCanonical]' is a negated character class, and every test name
-      # starts with a letter in it, so the old -run selected nothing.
-      run: go test -skip '^TestCanonical$' ./...
+      run: go test -race -skip '^TestCanonical$' ./...
+
+  cooktui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cmd/cooktui
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: cmd/cooktui/go.mod
+    - name: vet
+      run: go vet ./...
+    - name: run tests
+      run: go test -race ./...
 
   canonical:
     uses: ./.github/workflows/canonical.yaml
 
-  # Publishing is gated on both suites, so a tag whose tests fail does not
+  # Publishing is gated on all suites, so a tag whose tests fail does not
   # produce a release.
   release:
-    needs: [ test, canonical ]
+    needs: [ test, cooktui, canonical ]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

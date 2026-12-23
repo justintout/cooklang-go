@@ -2,108 +2,165 @@ package cooklang
 
 import (
 	"encoding/json"
-	"fmt"
-	"math/big"
-	"regexp"
+	"errors"
+	"math"
 	"strconv"
 	"strings"
 )
 
-// fractions matches a fraction with an optional leading whole number, and
-// tolerates spaces around the slash. The numerator and denominator may not
-// start with a zero, which keeps "01/2" as written rather than reading it as
-// one half.
-var fractions = regexp.MustCompile(`^(?:(\d+)\s+)?([1-9]\d*)\s*/\s*([1-9]\d*)$`)
-
-// Quantity is the representation of a quantity for ingredients and cookware,
-// or a duration for a timer in Cooklang.
-//
-// TODO: scaling - it's kinda circular? AST needs to report scaling type then, if manual, the specific scaling portions?
+// Quantity represents an amount for an ingredient or cookware, or a duration
+// for a timer in Cooklang.
 type Quantity struct {
-	N     float32
-	S     string
-	Units string
+	Value    float64
+	HasValue bool
+	Raw      string
+	Units    string
 }
 
 func (q Quantity) String() string {
 	if q.Units == "" {
-		return q.S
+		return q.Raw
 	}
-	return fmt.Sprintf("%s %s", q.S, q.Units)
+	if q.Raw == "" {
+		return q.Units
+	}
+	return q.Raw + " " + q.Units
 }
 
-// Canonical renders the quantity the way the canonical test format does: as
-// the numeric value when the quantity has one, and as written otherwise.
+// Canonical renders the quantity as the canonical test format does: as the
+// numeric value when one is present, and as written otherwise.
 func (q Quantity) Canonical() string {
-	if q.N < 0 {
-		return q.S
+	if !q.HasValue {
+		return q.Raw
 	}
-	return strconv.FormatFloat(float64(q.N), 'f', -1, 32)
+	return strconv.FormatFloat(q.Value, 'f', -1, 64)
 }
 
 func (q Quantity) MarshalJSON() ([]byte, error) {
-	qq := struct {
+	return json.Marshal(struct {
 		Quantity string `json:"quantity"`
 		Units    string `json:"units"`
 	}{
-		Quantity: q.S,
+		Quantity: q.Raw,
 		Units:    q.Units,
-	}
-	return json.Marshal(qq)
+	})
 }
 
-// TODO: add *Servings arg for scaling?
-func parseQuantity(source string, defaultS string, defaultN float32) Quantity {
-	q := Quantity{S: defaultS, N: defaultN}
-
-	s := strings.SplitN(strings.Trim(source, "{}"), dividerQuantity, 2)
-	if len(s) > 1 {
-		q.Units = strings.TrimSpace(s[1])
+func parseQuantity(source, defaultRaw string, defaultValue float64, hasDefault bool) Quantity {
+	q := Quantity{
+		Value:    defaultValue,
+		HasValue: hasDefault,
+		Raw:      defaultRaw,
 	}
 
-	amount := strings.TrimSpace(s[0])
+	inner := strings.TrimPrefix(source, leftQuantity)
+	inner = strings.TrimSuffix(inner, rightQuantity)
+
+	amount, units, _ := strings.Cut(inner, dividerQuantity)
+	q.Units = strings.TrimSpace(units)
+
+	amount = strings.TrimSpace(amount)
 	if amount == "" {
 		return q
 	}
 
-	if v, err := strconv.ParseFloat(amount, 32); err == nil {
-		q.N = float32(v)
-		q.S = amount
+	if v, err := strconv.ParseFloat(amount, 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
+		q.Value = v
+		q.HasValue = true
+		q.Raw = amount
 		return q
 	}
 
-	if m := fractions.FindStringSubmatch(amount); m != nil {
-		/*
-				_, .---.__c--.
-			(__( )_._( )_`_>  lol ratatouille
-					`~~"  `~"
-		*/
-		r := new(big.Rat)
-		if m[1] != "" {
-			r.SetString(m[1])
-		}
-		f := new(big.Rat)
-		f.SetString(m[2] + "/" + m[3])
-		q.N, _ = r.Add(r, f).Float32()
-		q.S = amount
+	if v, ok := parseFraction(amount); ok {
+		q.Value = v
+		q.HasValue = true
+		q.Raw = amount
 		return q
 	}
 
-	// Not a number and not a fraction: keep it as written, and record that
-	// there is no numeric value to fall back on.
-	q.N, q.S = -1, amount
+	q.Value = 0
+	q.HasValue = false
+	q.Raw = amount
 	return q
 }
 
+// parseFraction parses "n/d" or "w n/d", tolerating spaces around the slash.
+// Leading zeros on the numerator or denominator are rejected so values like
+// "01/2" remain verbatim text.
+func parseFraction(s string) (float64, bool) {
+	left, right, ok := strings.Cut(s, "/")
+	if !ok {
+		return 0, false
+	}
+
+	denStr := strings.TrimSpace(right)
+	if !isPositiveDigits(denStr) {
+		return 0, false
+	}
+	den, err := strconv.ParseUint(denStr, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+
+	parts := strings.Fields(left)
+	var whole uint64
+	var numStr string
+	switch len(parts) {
+	case 1:
+		numStr = parts[0]
+	case 2:
+		if !isAllDigits(parts[0]) {
+			return 0, false
+		}
+		whole, err = strconv.ParseUint(parts[0], 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		numStr = parts[1]
+	default:
+		return 0, false
+	}
+
+	if !isPositiveDigits(numStr) {
+		return 0, false
+	}
+	num, err := strconv.ParseUint(numStr, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+
+	return float64(whole) + float64(num)/float64(den), true
+}
+
+func isPositiveDigits(s string) bool {
+	if len(s) == 0 || s[0] < '1' || s[0] > '9' {
+		return false
+	}
+	return isAllDigits(s)
+}
+
+func isAllDigits(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func strictParseQuantity(source string) (Quantity, error) {
-	if source == "" || source == "{}" {
-		return Quantity{}, fmt.Errorf("empty quantity not allowed in this context")
+	if len(source) < 2 || source[0] != '{' || source[len(source)-1] != '}' {
+		return Quantity{}, errors.New("quantity must be enclosed in braces")
 	}
-
-	s := strings.SplitN(source[1:len(source)-1], "%", 2)
-	if len(s) != 2 {
-		return Quantity{}, fmt.Errorf("must have a quantity and unit in this context")
+	inner := source[1 : len(source)-1]
+	if inner == "" {
+		return Quantity{}, errors.New("empty quantity not allowed in this context")
 	}
-
-	return parseQuantity(source, "", -1), nil
+	if !strings.Contains(inner, dividerQuantity) {
+		return Quantity{}, errors.New("must have a quantity and unit in this context")
+	}
+	return parseQuantity(source, "", 0, false), nil
 }

@@ -1,6 +1,9 @@
 package cooklang
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // Spec identifies a version of the Cooklang specification.
 type Spec int
@@ -17,6 +20,31 @@ const (
 
 // latest is the version that the entry points without a spec read.
 const latest = SpecV7
+
+// String returns the human-readable spec version.
+func (s Spec) String() string {
+	switch s {
+	case SpecV5:
+		return "5"
+	case SpecV7:
+		return "7"
+	default:
+		return fmt.Sprintf("Spec(%d)", int(s))
+	}
+}
+
+// ParseVersion parses a spec version name ("5", "6", "7", or "latest").
+// Version 6 resolves to SpecV5 because both share identical parsing rules.
+func ParseVersion(version string) (Spec, error) {
+	switch strings.ToLower(version) {
+	case "5", "6":
+		return SpecV5, nil
+	case "7", "latest":
+		return SpecV7, nil
+	default:
+		return 0, fmt.Errorf("unknown spec version %q", version)
+	}
+}
 
 // known reports whether s names a version this package reads.
 func (s Spec) known() bool {
@@ -41,17 +69,11 @@ func Detect(input string) Spec {
 	if atFence(input) {
 		return SpecV7
 	}
-	_, items := lex(input, SpecV5)
-	found := false
-	for it := range items {
-		// The lexer blocks on an unbuffered channel, so the tokens keep
-		// coming until the end of the input even once there is an answer.
+	l := newLexer(input, SpecV5)
+	for it := l.nextItem(); it.typ != itemEOF; it = l.nextItem() {
 		if it.typ == itemMetadata && strings.Contains(it.val, ":") {
-			found = true
+			return SpecV5
 		}
-	}
-	if found {
-		return SpecV5
 	}
 	return SpecV7
 }

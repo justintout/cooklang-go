@@ -1,87 +1,34 @@
 package cooklang
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
 
-// Metadata represents recipe metadata
+// Metadata holds key-value recipe metadata.
 type Metadata map[string]string
 
-// Source represents structured recipe source metadata defined by canonical
-// Cooklang metadata conventions.
+// Source represents structured recipe source metadata.
 type Source struct {
 	Name   string `json:"name,omitempty" yaml:"name,omitempty"`
 	Author string `json:"author,omitempty" yaml:"author,omitempty"`
 	URL    string `json:"url,omitempty" yaml:"url,omitempty"`
 }
 
-// Add inserts one or more metadata key/value entries from a front matter block
-// or a version 5 metadata line. It supports YAML scalars, sequences (stored as
-// comma-separated values and accessible via List/Tags) and nested mappings
-// (flattened with dot-separated keys such as "source.name").
-func (m Metadata) Add(input string) {
-	if strings.TrimSpace(input) == "" {
+// Add inserts a key-value pair parsed from a "key: value" line.
+func (m *Metadata) Add(input string) {
+	k, v, _ := strings.Cut(strings.TrimSpace(input), ":")
+	k = strings.TrimSpace(k)
+	if k == "" {
 		return
 	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(input), &doc); err == nil && len(doc.Content) > 0 && doc.Content[0].Kind == yaml.MappingNode {
-		addMappingNode(m, "", doc.Content[0])
-		return
+	if *m == nil {
+		*m = make(Metadata)
 	}
-	for _, line := range strings.Split(input, "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		addLine(m, line)
-	}
-}
-
-func addMappingNode(m Metadata, prefix string, node *yaml.Node) {
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		kNode := node.Content[i]
-		vNode := node.Content[i+1]
-		key := strings.TrimSpace(kNode.Value)
-		if prefix != "" {
-			key = prefix + "." + key
-		}
-		switch vNode.Kind {
-		case yaml.MappingNode:
-			addMappingNode(m, key, vNode)
-		case yaml.SequenceNode:
-			items := make([]string, 0, len(vNode.Content))
-			for _, item := range vNode.Content {
-				if item.Kind == yaml.ScalarNode {
-					items = append(items, strings.TrimSpace(item.Value))
-				}
-			}
-			m[key] = strings.Join(items, ", ")
-		case yaml.ScalarNode:
-			if vNode.Tag == "!!null" && vNode.Value == "" && strings.Contains(kNode.Value, ":") {
-				addLineWithPrefix(m, prefix, kNode.Value)
-				continue
-			}
-			m[key] = strings.TrimSpace(vNode.Value)
-		}
-	}
-}
-
-func addLine(m Metadata, line string) {
-	addLineWithPrefix(m, "", line)
-}
-
-func addLineWithPrefix(m Metadata, prefix, line string) {
-	line = strings.TrimSpace(line)
-	s := strings.SplitN(line, ":", 2)
-	if len(s) == 1 {
-		s = append(s, "")
-	}
-	key, val := strings.TrimSpace(s[0]), strings.TrimSpace(s[1])
-	if prefix != "" {
-		key = prefix + "." + key
-	}
-	m[key] = val
+	(*m)[k] = strings.TrimSpace(v)
 }
 
 // Get returns the string value for key.
@@ -142,4 +89,97 @@ func (m Metadata) Source() Source {
 		}
 	}
 	return src
+}
+
+// parseYAML decodes a YAML front matter block into m. Nested mappings are
+// flattened with dotted keys and sequences are joined with ", ".
+func (m *Metadata) parseYAML(raw string) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+		return fmt.Errorf("parse front matter: %w", err)
+	}
+	if doc.Kind == 0 || len(doc.Content) == 0 {
+		return nil
+	}
+	root := derefAlias(doc.Content[0])
+	switch root.Kind {
+	case yaml.MappingNode:
+		m.addMapping("", root, 0)
+		return nil
+	case yaml.ScalarNode:
+		if root.Tag == "!!null" {
+			return nil
+		}
+		// Cooklang canonical v7 tests include "key:value" with no space after
+		// the colon, which strict YAML 1.2 reads as a single scalar.
+		if strings.Contains(root.Value, ":") {
+			m.Add(root.Value)
+			return nil
+		}
+		return errors.New("parse front matter: expected YAML mapping")
+	default:
+		return errors.New("parse front matter: expected YAML mapping")
+	}
+}
+
+func (m *Metadata) addMapping(prefix string, node *yaml.Node, depth int) {
+	if depth > 16 {
+		return
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		keyNode := derefAlias(node.Content[i])
+		valNode := derefAlias(node.Content[i+1])
+		k := strings.TrimSpace(keyNode.Value)
+		if k == "" {
+			continue
+		}
+		if prefix != "" {
+			k = prefix + "." + k
+		}
+		if valNode.Kind == yaml.MappingNode {
+			m.addMapping(k, valNode, depth+1)
+			continue
+		}
+		if *m == nil {
+			*m = make(Metadata)
+		}
+		(*m)[k] = formatYAMLValue(valNode, depth+1)
+	}
+}
+
+func formatYAMLValue(node *yaml.Node, depth int) string {
+	node = derefAlias(node)
+	if node == nil || depth > 16 {
+		return ""
+	}
+	switch node.Kind {
+	case yaml.ScalarNode:
+		if node.Tag == "!!null" {
+			return ""
+		}
+		return strings.TrimRight(node.Value, "\n")
+	case yaml.SequenceNode:
+		parts := make([]string, 0, len(node.Content))
+		for _, child := range node.Content {
+			parts = append(parts, formatYAMLValue(child, depth+1))
+		}
+		return strings.Join(parts, ", ")
+	case yaml.MappingNode:
+		parts := make([]string, 0, len(node.Content)/2)
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			k := strings.TrimSpace(derefAlias(node.Content[i]).Value)
+			v := formatYAMLValue(node.Content[i+1], depth+1)
+			parts = append(parts, k+": "+v)
+		}
+		return strings.Join(parts, ", ")
+	default:
+		return ""
+	}
+}
+
+func derefAlias(n *yaml.Node) *yaml.Node {
+	for i := 0; i < 16 && n != nil && n.Kind == yaml.AliasNode && n.Alias != nil; i++ {
+		n = n.Alias
+	}
+	return n
 }

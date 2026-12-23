@@ -61,7 +61,10 @@ func findRecipes(args []string) ([]string, error) {
 			if err != nil {
 				return err
 			}
-			if p == a && !d.IsDir() || !d.IsDir() && filepath.Ext(p) == ".cook" {
+			if d.IsDir() {
+				return nil
+			}
+			if p == a || filepath.Ext(p) == ".cook" {
 				paths = append(paths, p)
 			}
 			return nil
@@ -93,9 +96,9 @@ func load(path, version string) (recipe, error) {
 	if err != nil {
 		return recipe{}, err
 	}
-	r, err := cooklang.ParseSpec(src, spec)
+	r, err := spec.Parse(src)
 	if err != nil {
-		return recipe{}, fmt.Errorf("%s: %v", path, err)
+		return recipe{}, fmt.Errorf("%s: %w", path, err)
 	}
 	r.Name = r.Metadata["title"]
 	if r.Name == "" {
@@ -104,17 +107,11 @@ func load(path, version string) (recipe, error) {
 	return recipe{Recipe: r, path: path}, nil
 }
 
-// resolve reports the spec version to read src as, the same way pcook does.
 func resolve(version, src string) (cooklang.Spec, error) {
-	switch strings.ToLower(version) {
-	case "5", "6":
-		return cooklang.SpecV5, nil
-	case "7", "latest":
-		return cooklang.SpecV7, nil
-	case "auto":
+	if strings.EqualFold(version, "auto") {
 		return cooklang.Detect(src), nil
 	}
-	return 0, fmt.Errorf("unknown spec version %q", version)
+	return cooklang.ParseVersion(version)
 }
 
 type model struct {
@@ -139,11 +136,12 @@ func (m model) Init() tea.Cmd { return nil }
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		initial := m.width == 0
 		m.width = msg.Width
 		m.list.SetSize(msg.Width, msg.Height)
 		m.page.SetWidth(msg.Width)
-		m.page.SetHeight(msg.Height - 1)
-		m.setPage()
+		m.page.SetHeight(max(msg.Height-1, 0))
+		m.setPage(initial)
 		return m, nil
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
@@ -165,7 +163,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.String() == "enter" && m.list.FilterState() != list.Filtering {
 			m.reading = true
-			m.setPage()
+			m.setPage(true)
 			return m, nil
 		}
 	}
@@ -179,13 +177,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // setPage fills the viewport with the selected recipe.
-func (m *model) setPage() {
+func (m *model) setPage(resetScroll bool) {
 	r, ok := m.list.SelectedItem().(recipe)
 	if !ok {
 		return
 	}
 	m.page.SetContent(render(r.Recipe, m.width))
-	m.page.GotoTop()
+	if resetScroll {
+		m.page.GotoTop()
+	}
 }
 
 func (m model) View() tea.View {
