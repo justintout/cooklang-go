@@ -94,6 +94,34 @@ func TestUpgrade(t *testing.T) {
 	}
 }
 
+func TestUpgradePreservesLiteralMetadata(t *testing.T) {
+	for _, metadata := range []string{
+		">> title: Soup #1\n>> source: null",
+		">> title: Dinner: soup and bread",
+		">> author: @cook\n>> tags: [quick, easy]",
+		">> note: Use [- for a comment\n>> servings: 2",
+	} {
+		t.Run(metadata, func(t *testing.T) {
+			in := metadata + "\nAdd @salt.\n"
+			before, err := cooklang.SpecV5.Parse(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := upgrade(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := cooklang.SpecV7.Parse(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before.Metadata, after.Metadata) {
+				t.Errorf("metadata changed from %v to %v", before.Metadata, after.Metadata)
+			}
+		})
+	}
+}
+
 func TestUpgradeRefusesFrontMatter(t *testing.T) {
 	if _, err := upgrade("---\nk: v\n---\n\nAdd @salt.\n"); err == nil {
 		t.Error("expected an error for a recipe that already has front matter")
