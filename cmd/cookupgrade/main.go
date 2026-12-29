@@ -14,6 +14,9 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/justintout/cooklang-go"
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -58,24 +61,27 @@ func upgrade(input string) (string, error) {
 
 	lines := strings.Split(strings.TrimSuffix(input, "\n"), "\n")
 
-	var front []string
+	var front cooklang.Metadata
 	var body []string
 	inComment := false
 	for _, line := range lines {
-		startsInComment := inComment
-		inComment = scanComments(line, inComment)
-		if entry, ok := metadataLine(line); ok && !startsInComment {
-			front = append(front, entry)
+		// Version 5 treats the rest of a metadata line as literal text,
+		// including anything that looks like a comment opener.
+		if entry, ok := strings.CutPrefix(line, metadataIn); ok && !inComment {
+			front.Add(entry)
 			continue
 		}
+		inComment = scanComments(line, inComment)
 		body = append(body, line)
 	}
 
 	out := []string{}
 	if len(front) > 0 {
-		out = append(out, fence)
-		out = append(out, front...)
-		out = append(out, fence, "")
+		data, err := yaml.Marshal(front)
+		if err != nil {
+			return "", fmt.Errorf("encode front matter: %w", err)
+		}
+		out = append(out, fence, strings.TrimSuffix(string(data), "\n"), fence, "")
 	}
 	out = append(out, separated(body)...)
 
@@ -86,14 +92,6 @@ func upgrade(input string) (string, error) {
 func atFence(s string) bool {
 	rest, ok := strings.CutPrefix(s, fence)
 	return ok && (rest == "" || strings.HasPrefix(rest, "\n"))
-}
-
-// metadataLine returns the "key: value" text of a version 5 metadata line.
-func metadataLine(line string) (string, bool) {
-	if !strings.HasPrefix(line, metadataIn) {
-		return "", false
-	}
-	return strings.TrimSpace(strings.TrimPrefix(line, metadataIn)), true
 }
 
 // scanComments reports whether a line ends inside a block comment, given
